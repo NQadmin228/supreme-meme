@@ -90,8 +90,11 @@ Le panier moyen se calcule donc sur le CA de l'export seul
 l'export : un mois de plus les mettrait en ecart sans qu'aucune source
 soit fausse. Chaque lot a ses propres controles (`controles_mensuels`).
 
-Un lot qui recouvre une nuit deja chargee est refuse : une nuit comptee
-deux fois fausse tout sans rien signaler.
+Un rapport qui chevauche l'export -- celui de septembre 2026 couvre le
+mois entier, l'export s'arrete le 6 -- n'en garde que les nuits
+posterieures : il prend le relais le lendemain, et les nuits communes
+servent de controle. Deux rapports qui se recouvrent, eux, sont refuses :
+une nuit comptee deux fois fausse tout sans rien signaler.
 """
 
 import csv
@@ -524,19 +527,37 @@ def ajouter_lots(x, lots):
     if not lots:
         return info
 
-    couvertes = {j["d"] for j in x["jours"]}
-    fin_export = max(couvertes)
+    fin_export = max(j["d"] for j in x["jours"])
+    net_export = {j["d"]: j["net"] for j in x["jours"]}
+    chargees = set()
+    retenus = []
     for lot in lots:
-        lot["nuits"] = [n for n in map(nuit_caf, lot["caf"]) if n]
-        lot["lignes"] = lignes_de_vente(lot)
+        nuits = [n for n in map(nuit_caf, lot["caf"]) if n]
+        lignes = lignes_de_vente(lot)
+        # LE RELAIS. Le rapport couvre son mois entier ; l'export, lui, a pu
+        # s'arreter en cours de mois -- le 6 septembre 2026. Le rapport ne
+        # prend donc le relais que le lendemain du dernier jour de l'export.
+        # Les nuits que les deux couvrent ne sont pas comptees deux fois :
+        # elles servent de controle, et doivent concorder.
+        lot["raccord"] = [{"d": n["d"], "export": net_export.get(n["d"], 0.0), "rapport": n["net"]}
+                          for n in nuits if n["d"] <= fin_export]
+        lot["net_vente_mois"] = sum(r["net"] for r in lignes)
+        lot["nuits"] = [n for n in nuits if n["d"] > fin_export]
+        lot["lignes"] = [r for r in lignes if r["d"] > fin_export]
         dates = {n["d"] for n in lot["nuits"]} | {r["d"] for r in lot["lignes"]}
-        deja = sorted(dates & couvertes)
+        if not dates:
+            continue
+        # Deux RAPPORTS qui se recouvrent, en revanche, n'ont pas de source
+        # qui fasse foi : c'est un mois depose deux fois. On s'arrete.
+        deja = sorted(dates & chargees)
         if deja:
             raise SystemExit(
                 f"INCOHERENCE : {lot['dossier'].name} recouvre des nuits deja chargees "
                 f"({deja[0]}...) : une nuit comptee deux fois fausserait tout. Arret.")
-        couvertes |= dates
+        chargees |= dates
         lot["debut"], lot["fin"] = min(dates), max(dates)
+        retenus.append(lot)
+    lots = retenus
 
     prix = prix_habituels([l["lignes"] for l in lots], x["offerts"])
     sans_prix = 0
@@ -588,8 +609,18 @@ def ajouter_lots(x, lots):
              f"et rien dans le rapport ne dit laquelle fait foi. La serie journaliere "
              f"retient le journal CAF, comme pour l'export ; seul le detail par "
              f"produit porte cet ecart.")
-        ctrl("CA net : journal de vente contre etats par famille", net_vente, net_famille,
-             "Deux rapports du meme mois doivent porter le meme CA net.")
+        # Les etats par famille portent le mois ENTIER : ils se comparent au
+        # journal de vente du mois entier, avant le relais.
+        ctrl("CA net : journal de vente contre etats par famille", lot["net_vente_mois"],
+             net_famille, "Deux rapports du meme mois doivent porter le meme CA net.")
+        if lot["raccord"]:
+            ctrl("Raccord : nuits communes avec l'export Infogest",
+                 sum(r["rapport"] for r in lot["raccord"]),
+                 sum(r["export"] for r in lot["raccord"]),
+                 f"Le rapport couvre aussi {len(lot['raccord'])} nuit(s) deja chargee(s) "
+                 f"depuis l'export, jusqu'au {date.fromisoformat(fin_export):%d/%m/%Y}. Elles "
+                 f"ne sont comptees qu'une fois, depuis l'export, et servent de controle : "
+                 f"les deux sources doivent donner le meme CA net nuit par nuit.")
         ctrl("Articles offerts : lignes a CA nul contre journal CAF",
              qte_offerte, off_qte_caf,
              "Les lignes a CA nul du journal de vente doivent redonner le nombre "
@@ -620,7 +651,11 @@ def ajouter_lots(x, lots):
                 "corps": f"Les donnees s'arretent le {fmt(precedent)} et reprennent le "
                          f"{fmt(l['debut'])} avec le rapport mensuel {l['mois']}. Les "
                          f"totaux d'une periode qui chevauche ce trou sont incomplets."})
-        precedent = max(precedent, l["fin"])
+        # Meme raison a la fin du mois : la derniere nuit vendue n'est pas
+        # la fin de ce que le rapport couvre, c'est la fin du mois.
+        a, m = map(int, l["mois"].split("-"))
+        fin_mois = (date(a + m // 12, m % 12 + 1, 1) - timedelta(days=1)).isoformat()
+        precedent = max(precedent, fin_mois)
     info["alertes"].append({"gravite": "good", "titre":
         "Mois issus d'un rapport mensuel : offerts sans caissier ni ticket",
         "corps": "Les articles offerts viennent des lignes a CA nul du journal de vente, "

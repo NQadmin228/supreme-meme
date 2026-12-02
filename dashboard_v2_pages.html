@@ -329,10 +329,12 @@
 <section class="page" id="page-cout-revient">
   <div class="note warn">
     <div class="note-title">Périmètre de cette page</div>
-    Le fichier des coûts de revient référence <strong><span id="cr-nb-ref"></span> produits</strong>,
+    Les coûts de revient référencent <strong><span id="cr-nb-ref"></span> produits</strong>,
     dont <strong><span id="cr-nb-app"></span> ont effectivement été vendus</strong>, soit
-    <strong><span id="cr-couv"></span> du chiffre d'affaires</strong>. Tout ce qui suit ne porte
-    que sur ce périmètre, et sur l'intégralité de la période — le filtre de dates ne s'y applique pas.
+    <strong><span id="cr-couv"></span> du chiffre d'affaires</strong>. Les plats de la carte 2026
+    prennent leur coût dans les fiches du contrôle de gestion ; les boissons, les chichas et les
+    plats retirés de la carte, dans l'ancien fichier des coûts. Les blocs du haut portent sur
+    l'intégralité de la période ; celui de la cuisine, plat par plat, suit le filtre de dates.
   </div>
 
   <div class="grid g4" id="cr-kpi"></div>
@@ -350,6 +352,25 @@
   </div>
 
   <div id="cr-diagnostic"></div>
+
+  <div class="card" style="margin-bottom:14px;">
+    <h3>Cuisine : le coût de chaque plat de la carte 2026</h3>
+    <div class="sub">Coût de la fiche technique rapporté au chiffre d'affaires réellement
+      encaissé sur la période choisie. Une fiche incomplète sous-estime son coût : son
+      taux est un plancher.</div>
+    <div class="grid g4" id="cr-f-kpi" style="margin-top:12px"></div>
+    <div id="cr-f-constat"></div>
+    <div class="scroll-y tall" id="cr-f-table"></div>
+    <div class="foot" id="cr-f-foot"></div>
+  </div>
+
+  <div class="card" style="margin-bottom:14px;">
+    <h3>Ce qui manque pour fiabiliser le coût de la cuisine</h3>
+    <div class="sub">Ingrédients sans prix dans l'onglet Achats du classeur du contrôle de
+      gestion, classés par le chiffre d'affaires des plats qui les utilisent. Un prix saisi
+      là fait passer ces plats d'« incomplet » à « à valider » ou « complet ».</div>
+    <div class="scroll-y" id="cr-f-manque"></div>
+  </div>
 
   <div class="grid g2">
     <div class="card"><h3>Les 15 meilleures marges théoriques</h3>

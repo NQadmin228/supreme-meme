@@ -534,6 +534,37 @@ def extraire(comme_v2=False):
             continue
         cr[k] = {"type_source": r["type_source"], "cout_revient": cout,
                  "prix_vente": num(r["prix_vente"]), "statut_cout": r["statut_cout"]}
+    # Les plats de la carte 2026 : leur cout vient des fiches du controle de
+    # gestion (fiches_cout.py), qui l'emportent sur l'ancien fichier pour
+    # tout plat qu'elles couvrent. Le reste -- boissons, chichas, plats
+    # retires de la carte -- garde le cout de couts_de_revient.csv.
+    from sources import configure
+    fiches_cout = None
+    if configure("TABOO_CLASSEUR_MP"):
+        import fiches_cout as FC
+        fiches_cout = FC.calculer(source("TABOO_CLASSEUR_MP"),
+                                  source("TABOO_COUTS_ANCIENS") if configure("TABOO_COUTS_ANCIENS") else None)
+        correspondances = []
+        LIBELLE = {"complet": "Complet", "a_valider": "Fiche 2026 — à valider",
+                   "incomplet": "Fiche 2026 — incomplète"}
+        for a in art:
+            if a["Type"] != "EAT":
+                continue
+            m = FC.apparier(a["Articles"], fiches_cout["fiches"])
+            if not m:
+                continue
+            f, plat, variante = m
+            cout = f["cp"] if plat and f["cp"] is not None else f["cs"]
+            correspondances.append({"a": a["Articles"], "f": f["fiche"], "p": plat and f["cp"] is not None,
+                                    "v": variante})
+            cr[a["cle"]] = {"type_source": "fiche 2026", "cout_revient": cout,
+                            "prix_vente": f["pvp"] if plat and f["pvp"] else f["pv"],
+                            "statut_cout": LIBELLE[f["st"]], "fiche": f["fiche"],
+                            "variante": variante}
+        fiches_cout["correspondances"] = correspondances
+        n_f = len(correspondances)
+        print(f"      fiches 2026 : {len(fiches_cout['fiches'])} plats, {n_f} articles de caisse "
+              f"apparies, {len(fiches_cout['sans_prix'])} ingredients sans prix")
     apparies = [a for a in art if a["cle"] in cr]
     ca_couvert = sum(a["CAF"] for a in apparies)
     couv = 100 * ca_couvert / total_art
@@ -554,7 +585,8 @@ def extraire(comme_v2=False):
             "rm": round(a["Remise"]), "cr": round(c["cout_revient"], 2),
             "pv": round(c["prix_vente"]) if c["prix_vente"] is not None else None,
             "ct": round(cout_total), "mt": round(a["CAF"] - cout_total),
-            "st": c["statut_cout"]})
+            "st": c["statut_cout"], **({"fi": c["fiche"], "var": c["variante"]}
+                                       if "fiche" in c else {})})
 
     # =================================================================
     # 7. INVENTAIRE
@@ -977,6 +1009,8 @@ def extraire(comme_v2=False):
         "offerts_jour": offerts_jour,
         "offerts_article": offerts_article,
         "couts_articles": couts_articles,
+        "fiches_cout": fiches_cout,
+        "couts_references": len(cr),
         "inventaire": inventaire,
         "reglements": regl,
         "panier_horaire": panier_horaire,

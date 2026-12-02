@@ -984,7 +984,7 @@ RENDER['cout-revient'] = function(){
   const CR = DATA.couts_articles;
   const totCn = sum(DATA.articles,'cn');
   const cnCouvert = sum(CR,'cn');
-  document.getElementById('cr-nb-ref').textContent = F(152);
+  document.getElementById('cr-nb-ref').textContent = F(DATA.couts_references || CR.length);
   document.getElementById('cr-nb-app').textContent = F(CR.length);
   document.getElementById('cr-couv').textContent = F1(PCT(cnCouvert,totCn))+' %';
 
@@ -1131,9 +1131,144 @@ RENDER['cout-revient'] = function(){
     tri.map((c,i)=>[String(i+1), `<span class="strong">${c.a}</span>`,
       pill(c.t, c.t.toLowerCase()), c.c, F2(c.cr), c.pv?F(c.pv):'—',
       c.pv?F(c.pv-c.cr):'—', F1(c.taux)+' %', F(c.q), F(c.cn),
-      c.st==='Complet' ? pill('complet','good') : pill('partiel','warn')]));
+      c.st==='Complet' ? pill('complet','good')
+        : (c.st==='Fiche 2026 — à valider' ? pill('à valider','warn') : pill('partiel','warn'))]));
   rendreFiltrable('cr-table', 'Filtrer : BURGER, GASTRONOMIE, cuisine, partiel…');
+
+  fichesCuisine();
 };
+
+/* =====================================================================
+   PAGE 7, suite — LA CUISINE PLAT PAR PLAT, FICHES 2026
+   ---------------------------------------------------------------------
+   Les fiches de la carte 2026 viennent du classeur du controle de
+   gestion, recalculees par fiches_cout.py. Chaque article de caisse est
+   rattache a sa fiche (« CHAWARMA BOEUF PLAT » -> Chawarma, version
+   plat) ; le cout se multiplie par les quantites vendues de la periode,
+   lues dans articles_mois.
+
+   Le taux se rapporte au CA REELLEMENT ENCAISSE, remises deduites : c'est
+   ce que la cuisine rapporte, pas ce que la carte annonce. Le classeur,
+   lui, rapporte le cout au prix carte hors TVA ; ses taux sont donc
+   differents, et les deux sont justes.
+
+   Une fiche incomplete a un cout SOUS-estime : son taux est un plancher,
+   et il s'ecrit « ≥ ». Le montrer comme un chiffre ordinaire ferait
+   passer pour rentable le plat le moins bien connu.
+   ===================================================================== */
+function fichesCuisine(){
+  const FC = DATA.fiches_cout;
+  const ids = ['cr-f-kpi','cr-f-constat','cr-f-table','cr-f-foot','cr-f-manque'];
+  ids.forEach(id => { const e = document.getElementById(id); if(e) e.innerHTML = ''; });
+  if(!FC || !DATA.articles_mois){
+    document.getElementById('cr-f-kpi').innerHTML =
+      '<div class="note warn" style="grid-column:1/-1">Fiches 2026 non disponibles dans ce jeu de données.</div>';
+    return;
+  }
+  const pluriel = (n, un, plusieurs) => F(n) + ' ' + (n > 1 ? plusieurs : un);
+  const encart = (niveau, mot, titre, corps) => `<div class="note ${niveau}" style="margin:12px 0">
+    <div class="note-title">${pill(mot, niveau)} ${titre}</div>${corps}</div>`;
+
+  const P = FC.parametres;
+  const fiches = new Map(FC.fiches.map(f => [f.fiche, f]));
+  const corr = new Map(FC.correspondances.map(c => [c.a, c]));
+  const m1 = state.start.slice(0,7), m2 = state.end.slice(0,7);
+  const am = DATA.articles_mois.filter(r => r.t === 'EAT' && r.m >= m1 && r.m <= m2);
+  const cnEat = sum(am, 'cn');
+
+  const parFiche = new Map(), horsFiche = new Map();
+  for(const r of am){
+    const c = corr.get(r.a);
+    if(!c){ horsFiche.set(r.a, (horsFiche.get(r.a) || 0) + r.cn); continue; }
+    const f = fiches.get(c.f);
+    const g = parFiche.get(c.f) || {f, q:0, cn:0, ct:0, variante:false, articles:new Set()};
+    g.q += r.q; g.cn += r.cn; g.ct += r.q * (c.p ? f.cp : f.cs);
+    g.variante = g.variante || c.v; g.articles.add(r.a);
+    parFiche.set(c.f, g);
+  }
+  const lignes = [...parFiche.values()].filter(g => g.cn > 0).sort((a,b) => b.cn - a.cn);
+  const cnCouvert = sum(lignes, 'cn');
+  const fiables = lignes.filter(g => g.f.st !== 'incomplet');
+  const taux = g => PCT(g.ct, g.cn);
+  const alerte = fiables.filter(g => taux(g) > 100 * P.seuil_alerte).sort((a,b) => b.cn - a.cn);
+  const carte = FC.fiches.filter(f => f.pv);
+  const nbSt = st => carte.filter(f => f.st === st).length;
+  const tauxFiables = PCT(sum(fiables,'ct'), sum(fiables,'cn'));
+
+  document.getElementById('cr-f-kpi').innerHTML = [
+    tuile({k:'CA CUISINE COUVERT PAR UNE FICHE', v:F1(PCT(cnCouvert, cnEat)), u:'%', hero:true,
+           part:{v:cnCouvert, total:cnEat || 1, c:'var(--accent)'},
+           d:F(cnCouvert)+' F sur '+F(cnEat)+' F de CA EAT sur la période'}),
+    tuile({k:'COÛT MATIÈRE, FICHES FIABLES', v:fiables.length ? F1(tauxFiables) : '—',
+           u:fiables.length ? '%' : '', cls:tauxFiables > 100*P.seuil_alerte ? 'crit' : '',
+           part:{v:sum(fiables,'cn'), total:cnEat || 1, c:'var(--st-good)'},
+           d:`fiches complètes ou à valider, ${F1(PCT(sum(fiables,'cn'), cnEat))} % du CA EAT ·
+              toutes fiches confondues ≥ ${F1(PCT(sum(lignes,'ct'), cnCouvert))} %`}),
+    tuile({k:'FICHES DE LA CARTE', v:F(nbSt('complet'))+' / '+F(nbSt('a_valider'))+' / '+F(nbSt('incomplet')),
+           part:{v:nbSt('complet'), total:carte.length || 1, c:'var(--st-good)'},
+           d:'complètes / à valider / incomplètes, sur '+F(carte.length)+' plats à la carte'}),
+    tuile({k:'PLATS AU-DESSUS DE '+F(100*P.seuil_alerte)+' %', v:F(alerte.length), cls:alerte.length ? 'warn' : 'good',
+           part:{v:sum(alerte,'cn'), total:cnEat || 1, c:'var(--st-warn)'},
+           d:F1(PCT(sum(alerte,'cn'), cnEat))+' % du CA EAT · parmi les fiches fiables'}),
+  ].join('');
+
+  const tete = alerte.slice(0, 6);
+  document.getElementById('cr-f-constat').innerHTML = !lignes.length ? '' : (tete.length
+    ? encart('warn', 'À REVOIR', `${pluriel(alerte.length, 'plat dépasse', 'plats dépassent')}
+        ${F(100*P.seuil_alerte)} % de coût matière`,
+        `Parmi les plats dont la fiche est fiable, par chiffre d'affaires :
+         ${tete.map(g => `<strong>${g.f.fiche}</strong> ${F1(taux(g))} %`).join(' · ')}.
+         Le seuil est celui du classeur du contrôle de gestion. Un dépassement se corrige
+         par le prix, la portion ou l'achat : la fiche du classeur dit quel ingrédient pèse.`)
+    : encart('good', 'CONFORME', 'Aucun plat fiable au-dessus du seuil',
+        `Aucune fiche complète ou à valider ne dépasse ${F(100*P.seuil_alerte)} % de coût
+         matière sur la période.`));
+
+  const STATUT = {complet:pill('complète','good'), a_valider:pill('à valider','warn'),
+                  incomplet:pill('incomplète','crit')};
+  document.getElementById('cr-f-table').innerHTML = tableHTML(
+    [{t:'Plat'},{t:'Fiche'},{t:'Vendus',num:true},{t:'CA net (F)',num:true},
+     {t:'Coût unitaire (F)',num:true},{t:'Prix carte (F)',num:true},{t:'Coût matière',num:true},
+     {t:'À compléter'}],
+    lignes.map(g => {
+      const t = taux(g), plancher = g.f.st === 'incomplet';
+      const cls = t > 100*P.seuil_alerte ? 'crit' : (t <= 100*P.seuil_conforme ? 'good' : 'warn');
+      const note = [];
+      if(g.f.manque.length) note.push(g.f.manque.map(m => m.a || m.i).join(', '));
+      if(g.f.anciens.length) note.push('prix ancien : ' + g.f.anciens.join(', '));
+      if(g.variante) note.push('variante : coût de la fiche « ' + g.f.fiche + ' »');
+      if(g.f.hyp !== null && g.f.hyp > 0.5) note.push(F(100*g.f.hyp) + ' % du coût sur quantités supposées');
+      return [`<span class="strong">${g.f.fiche}</span><br><span class="foot">${[...g.articles].join(' · ')}</span>`,
+        STATUT[g.f.st], F(g.q), F(g.cn), F(g.ct / (g.q || 1)),
+        g.f.pv ? F(g.f.pv) + (g.f.pvp ? ' / ' + F(g.f.pvp) : '') : '—',
+        plancher ? '≥ ' + F1(t) + ' %' : pill(F1(t) + ' %', cls),
+        `<span class="foot">${note.join(' · ') || '—'}</span>`];
+    }));
+  rendreFiltrable('cr-f-table', 'Filtrer : burger, incomplète, laitue…');
+
+  const hors = [...horsFiche.entries()].filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]);
+  document.getElementById('cr-f-foot').innerHTML =
+    `Coût d'une portion : onglets Recettes et Achats du classeur du contrôle de gestion,
+     recalculés ; version « plat » = portion + ${F(P.frites_g)} g de frites et ${F(P.huile_cl)} cl
+     d'huile. Coût matière = coût des portions vendues ÷ CA encaissé (remises déduites, aucune
+     TVA déduite) ; le classeur, lui, le rapporte au prix carte hors TVA à ${F(100*P.tva)} %.`
+    + (hors.length ? ` Sans fiche sur la période : ${hors.slice(0, 8).map(([a, v]) =>
+        a + ' (' + F1(PCT(v, cnEat)) + ' %)').join(', ')}${hors.length > 8 ? '…' : ''}.` : '');
+
+  const cnFiche = new Map(lignes.map(g => [g.f.fiche, g.cn]));
+  const manque = FC.sans_prix
+    .map(x => ({...x, cn: x.plats.reduce((s, nom) => s + (cnFiche.get(nom) || 0), 0)}))
+    .sort((a, b) => b.cn - a.cn);
+  document.getElementById('cr-f-manque').innerHTML = (!manque.length
+    ? '<div class="note good">Tous les ingrédients des fiches ont un prix.</div>'
+    : tableHTML([{t:'Ingrédient sans prix'},{t:'Plats concernés'},
+                 {t:'CA de ces plats sur la période (F)',num:true}],
+        manque.map(x => [`<span class="strong">${x.a}</span>`, x.plats.join(', '),
+                         x.cn ? F(x.cn) : '—'])))
+    + (FC.prix_anciens.length ? `<div class="foot" style="margin-top:8px">Pris dans l'ancien
+       fichier des coûts, faute de prix à jour : ${FC.prix_anciens.join(', ')}. Les fiches qui
+       les utilisent restent « à valider ».</div>` : '');
+}
 
 /* =====================================================================
    PAGE 8 — DEPENSES

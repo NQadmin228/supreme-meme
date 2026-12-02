@@ -151,7 +151,7 @@ coûts de revient (CSV) ──► 33_couts_amnesia.py ──► data_couts_amnes
 
 | Script | Lit | Produit |
 |---|---|---|
-| `21_extraction_taboo.py` | `TABOO_EXPORTS_POS`, `TABOO_RAPPORTS_MENSUELS`, `TABOO_ANALYSE_MENSUELLE` (à défaut `TABOO_DEPENSES`), `COUTS_DE_REVIENT` | `data_v2.json` |
+| `21_extraction_taboo.py` | `TABOO_EXPORTS_POS`, `TABOO_RAPPORTS_MENSUELS`, `TABOO_ANALYSE_MENSUELLE` (à défaut `TABOO_DEPENSES`), `COUTS_DE_REVIENT`, `TABOO_CLASSEUR_MP` (fiches 2026), `TABOO_COUTS_ANCIENS` | `data_v2.json` |
 | `22_decouper.py` | `data_v2.json` | `taboo-vercel/donnees/taboo/*.json` (garde `controle_achats.json`) |
 | `41_controle_achats.py` | rapports mensuels, analyse mensuelle, `data_v2.json`, `TABOO_CLASSEUR_MP` | le classeur du contrôle de gestion + `controle_achats.json` |
 | `40_feuille_achats.py` | `TABOO_NOMENCLATURE` | `TABOO_Saisie_achats.xlsx` (par défaut à la racine du dépôt, `--sortie` pour ailleurs), feuille de saisie des achats par article |
@@ -205,7 +205,9 @@ Déposer le rapport mensuel de caisse (même format que celui de TABOO) dans
 un **sous-dossier du mois** sous `AMNESIA_RAPPORTS_MENSUELS`, et mettre à
 jour le classeur de suivi (`AMNESIA_CLASSEUR`). Profil horaire, caissiers,
 règlements et paniers restent ceux de l'export Infogest : le rapport ne les
-fournit pas (voir l'en-tête de `30_extraction_amnesia.py`).
+fournit pas (voir l'en-tête de `30_extraction_amnesia.py`). Un rapport qui
+chevauche l'export Infogest (septembre 2026 : l'export s'arrête le 6) ne
+prend le relais que le lendemain ; les nuits communes servent de contrôle.
 
 ```bash
 python 30_extraction_amnesia.py
@@ -233,7 +235,7 @@ tenu par le contrôle de gestion et **complété** par `41_controle_achats.py`.
 
 | Onglet | Qui l'écrit | À savoir |
 |---|---|---|
-| Achats, Recettes, Fiches_cout, Parametres | le contrôle de gestion | nomenclature, prix de référence, fiches de coût ; le script n'y touche pas |
+| Achats, Recettes, Fiches_cout, Parametres | le contrôle de gestion | nomenclature, prix de référence, fiches de coût de la carte 2026 ; le script n'y touche pas. **C'est d'ici que le site tire le coût des plats** (voir plus bas) |
 | **Correspondance_caisse** | le script, puis le contrôle de gestion | chaque compte de sortie de caisse → statut, article, poste. **Les colonnes bleues (D à G) se corrigent ici** ; le script relit ces choix à chaque passage et ne les écrase jamais |
 | **Journal_achats** | le script ajoute, le contrôle de gestion complète | une ligne par sortie de caisse rattachée à un article. **Saisir la quantité (colonne D)** pour obtenir le prix unitaire payé. Rejouable : une sortie déjà présente n'est jamais ajoutée deux fois |
 | Suivi_MP | le script | mois de départ, CA du mois par activité |
@@ -253,6 +255,18 @@ Ce que le site en montre (bas de la page « Achats matière ») vient de
 `controle_achats.json`, construit à partir du classeur **après** corrections :
 une quantité saisie ou un rattachement corrigé apparaît sur le site au passage
 suivant de 41 puis de 60.
+
+**Le coût des plats sur le site.** `21_extraction_taboo.py` recalcule, avec
+`fiches_cout.py`, les formules des onglets Recettes, Achats et Fiches_cout
+(openpyxl ne lit pas leur résultat), et rattache chaque article de caisse à sa
+fiche ; les alias des noms de caisse (« CHAWARMA BOEUF PLAT »…) sont en tête de
+`fiches_cout.py`. Chaque fiche a un statut : *incomplète* (un ingrédient sans
+prix ou sans quantité — son coût est un plancher), *à valider* (plus de la
+moitié du coût sur des quantités supposées, ou un prix repris de l'ancien
+fichier `TABOO_COUTS_ANCIENS`), *complète*. Pour fiabiliser : saisir les prix
+manquants dans l'onglet Achats — la page « Coût de revient » les classe par
+chiffre d'affaires en jeu — et faire valider les grammages par le chef.
+Boissons, chichas et plats hors carte gardent `couts_de_revient.csv`.
 
 `40_feuille_achats.py` produit un autre fichier, `TABOO_Saisie_achats.xlsx` :
 une feuille de saisie des achats article par article, y compris ceux qui ne

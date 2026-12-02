@@ -62,5 +62,6 @@ const BESOINS = {
   'horaires':   ['horaire_jour'],
   'depenses':   ['depenses_jour'],
   'achats':     ['depenses_jour'],
+  'cout-revient': ['articles_mois'],
   'commercial': ['offerts_jour'],
 };
