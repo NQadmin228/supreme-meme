@@ -28,8 +28,18 @@ et le statut de la fiche, comme la colonne O de Fiches_cout :
     incomplet   une ligne au moins sans article, sans prix ou sans quantite
                 -- le cout est SOUS-estime, donc la marge SUR-estimee ;
     a valider   plus de la moitie du cout repose sur des quantites
-                supposees, ou sur un prix ancien ;
+                supposees (origine « Hypothèse »), ou un prix reste a
+                confirmer (source « Estimation » ou « Ancien fichier ») ;
     complet     le reste.
+
+LA VALIDATION
+-------------
+Une quantite sort des hypotheses quand son origine passe a « Validé
+chef » (pesee en cuisine) ou « Validé direction » ; un prix, quand sa
+source (colonne R d'Achats) passe a « Facture » ou « Validé direction ».
+La direction peut valider sans pesee ni facture : c'est une decision, et
+on la trace -- chaque fiche dit combien de ses lignes et de ses prix
+reposent sur elle, et la page l'affiche.
 
 LES PRIX ANCIENS
 ----------------
@@ -88,8 +98,11 @@ def _nombre(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
+A_CONFIRMER = ("Estimation", "Ancien fichier")
+
+
 def _prix_achats(ws):
-    """Article -> (prix unitaire, prix par piece, unite), formules H, M, N de Achats."""
+    """Article -> (prix unitaire, prix par piece, unite, source), formules H, M, N de Achats."""
     prix = {}
     for r in range(6, ws.max_row + 1):
         nom = ws.cell(r, 2).value
@@ -103,7 +116,8 @@ def _prix_achats(ws):
             pp = lot_prix / pieces / (1 - perte)
         else:
             pp = pu if unite == "unité" else None
-        prix[str(nom).strip()] = (pu, pp, unite)
+        source = str(ws.cell(r, 18).value or "").strip()
+        prix[str(nom).strip()] = (pu, pp, unite, source)
     return prix
 
 
@@ -149,9 +163,11 @@ def calculer(classeur, ancien=None):
             continue
         ingredient, article, qte, unite, origine = (rec.cell(r, c).value for c in (3, 4, 5, 6, 9))
         article = str(article).strip() if article else None
-        pu, pp, _ = prix.get(article, (None, None, None)) if article else (None, None, None)
+        pu, pp, _, source_achats = prix.get(article, (None,) * 4) if article else (None,) * 4
         p_ligne = pp if unite == "pièce" else pu
-        source_prix = "achats" if _nombre(p_ligne) else None
+        source_prix = (("a_confirmer" if source_achats in A_CONFIRMER else
+                        "direction" if source_achats == "Validé direction" else "achats")
+                       if _nombre(p_ligne) else None)
         if article and not _nombre(p_ligne) and unite != "pièce":
             a = anciens.get(cle(article))
             if a and a[1] == unite:
@@ -164,12 +180,16 @@ def calculer(classeur, ancien=None):
             sans_prix.setdefault(article, set()).add(str(produit).strip())
         elif not _nombre(qte):
             etat = "Quantité manquante"
+        elif source_prix in ("a_confirmer", "ancien"):
+            etat = "Prix à confirmer"
         else:
             etat = "OK"
         cout = qte * p_ligne if _nombre(qte) and _nombre(p_ligne) else 0.0
         lignes.setdefault(str(produit).strip(), []).append({
             "ingredient": ingredient, "article": article, "cout": cout, "etat": etat,
-            "hypothese": origine == "Hypothèse", "ancien": source_prix == "ancien"})
+            "hypothese": origine == "Hypothèse", "ancien": source_prix == "ancien",
+            "a_confirmer": source_prix in ("a_confirmer", "ancien"),
+            "dir_qte": origine == "Validé direction", "dir_prix": source_prix == "direction"})
 
     frite = prix.get("Frite", (None,))[0]
     huile = prix.get("Huile", (None,))[0]
@@ -185,12 +205,13 @@ def calculer(classeur, ancien=None):
         prix_small, prix_plat = f.cell(r, 3).value, f.cell(r, 4).value
         ls = lignes.get(produit, [])
         cout = sum(l["cout"] for l in ls)
-        a_completer = [l for l in ls if l["etat"] != "OK"]
+        a_completer = [l for l in ls if l["etat"] not in ("OK", "Prix à confirmer")]
         part_hyp = sum(l["cout"] for l in ls if l["hypothese"]) / cout if cout else None
         anciens_fiche = sorted({l["article"] for l in ls if l["ancien"]})
+        a_confirmer = sorted({l["article"] for l in ls if l["a_confirmer"]})
         if a_completer or not ls:
             statut = "incomplet"
-        elif (part_hyp or 0) > 0.5 or anciens_fiche:
+        elif (part_hyp or 0) > 0.5 or a_confirmer:
             statut = "a_valider"
         else:
             statut = "complet"
@@ -204,6 +225,11 @@ def calculer(classeur, ancien=None):
             "hyp": round(part_hyp, 3) if part_hyp is not None else None,
             "manque": [{"i": l["ingredient"], "a": l["article"], "e": l["etat"]} for l in a_completer],
             "anciens": anciens_fiche,
+            "confirmer": a_confirmer,
+            # Ce qui repose sur la validation de la direction, sans pesee ni
+            # facture : nombre de quantites, et articles dont le prix.
+            "dq": sum(1 for l in ls if l["dir_qte"]),
+            "dp": sorted({l["article"] for l in ls if l["dir_prix"]}),
         })
 
     return {

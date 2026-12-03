@@ -1206,7 +1206,10 @@ function fichesCuisine(){
               toutes fiches confondues ≥ ${F1(PCT(sum(lignes,'ct'), cnCouvert))} %`}),
     tuile({k:'FICHES DE LA CARTE', v:F(nbSt('complet'))+' / '+F(nbSt('a_valider'))+' / '+F(nbSt('incomplet')),
            part:{v:nbSt('complet'), total:carte.length || 1, c:'var(--st-good)'},
-           d:'complètes / à valider / incomplètes, sur '+F(carte.length)+' plats à la carte'}),
+           d:'complètes / à valider / incomplètes, sur '+F(carte.length)+' plats à la carte'
+             + (carte.some(f => f.dq || (f.dp || []).length)
+                ? ` · dont ${F(carte.filter(f => f.dq || (f.dp || []).length).length)} validées par
+                   la direction, sans pesée ni facture` : '')}),
     tuile({k:'PLATS AU-DESSUS DE '+F(100*P.seuil_alerte)+' %', v:F(alerte.length), cls:alerte.length ? 'warn' : 'good',
            part:{v:sum(alerte,'cn'), total:cnEat || 1, c:'var(--st-warn)'},
            d:F1(PCT(sum(alerte,'cn'), cnEat))+' % du CA EAT · parmi les fiches fiables'}),
@@ -1235,7 +1238,10 @@ function fichesCuisine(){
       const cls = t > 100*P.seuil_alerte ? 'crit' : (t <= 100*P.seuil_conforme ? 'good' : 'warn');
       const note = [];
       if(g.f.manque.length) note.push(g.f.manque.map(m => m.a || m.i).join(', '));
-      if(g.f.anciens.length) note.push('prix ancien : ' + g.f.anciens.join(', '));
+      if((g.f.confirmer || []).length) note.push('prix à confirmer : ' + g.f.confirmer.join(', '));
+      if(g.f.dq || (g.f.dp || []).length) note.push('validé par la direction : '
+        + [g.f.dq ? pluriel(g.f.dq, 'quantité', 'quantités') : '',
+           (g.f.dp || []).length ? 'prix de ' + g.f.dp.join(', ') : ''].filter(Boolean).join(', '));
       if(g.variante) note.push('variante : coût de la fiche « ' + g.f.fiche + ' »');
       if(g.f.hyp !== null && g.f.hyp > 0.5) note.push(F(100*g.f.hyp) + ' % du coût sur quantités supposées');
       return [`<span class="strong">${g.f.fiche}</span><br><span class="foot">${[...g.articles].join(' · ')}</span>`,
@@ -1259,8 +1265,24 @@ function fichesCuisine(){
   const manque = FC.sans_prix
     .map(x => ({...x, cn: x.plats.reduce((s, nom) => s + (cnFiche.get(nom) || 0), 0)}))
     .sort((a, b) => b.cn - a.cn);
+  /* Les prix que la direction a valides sans facture : ils ferment la
+     fiche, mais restent a remplacer par un prix d'achat reel. Le
+     classement par chiffre d'affaires dit lesquels comptent le plus. */
+  const parDirection = new Map();
+  for(const f of FC.fiches) for(const a of (f.dp || [])){
+    const x = parDirection.get(a) || {a, plats:[], cn:0};
+    x.plats.push(f.fiche); x.cn += cnFiche.get(f.fiche) || 0;
+    parDirection.set(a, x);
+  }
+  const aFacturer = [...parDirection.values()].sort((a, b) => b.cn - a.cn);
   document.getElementById('cr-f-manque').innerHTML = (!manque.length
     ? '<div class="note good">Tous les ingrédients des fiches ont un prix.</div>'
+      + (aFacturer.length ? `<div class="sub" style="margin:10px 0 6px">Prix validés par la
+          direction sans facture — à remplacer par le prix d'achat réel (onglet Achats, source
+          « Facture »), par chiffre d'affaires en jeu :</div>` + tableHTML(
+          [{t:'Ingrédient'},{t:'Plats concernés'},{t:'CA de ces plats sur la période (F)',num:true}],
+          aFacturer.map(x => [`<span class="strong">${x.a}</span>`, x.plats.join(', '),
+                              x.cn ? F(x.cn) : '—'])) : '')
     : tableHTML([{t:'Ingrédient sans prix'},{t:'Plats concernés'},
                  {t:'CA de ces plats sur la période (F)',num:true}],
         manque.map(x => [`<span class="strong">${x.a}</span>`, x.plats.join(', '),
